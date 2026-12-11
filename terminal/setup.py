@@ -11808,9 +11808,14 @@ def qwen4_gguf_have(a, dst: Path, size) -> bool:
 
 def qwen4_gguf_own_file(role: str, folder: Path, build: str | None = None) -> Path | None:
     """A file of a GGUF build in the person's own folder under another name than the one Strata downloads (#7881): Unsloth's UD-IQ4_XS folder holds shard 2 as ...-UD-IQ4_XS-00002-of-00002.gguf, the same
-    PLE table that Strata keeps under the Q4_K_XL name; the picture reader may be mmproj-F16.gguf or mmproj-F32.gguf.  The build's own name wins, then another quant's.  None when there is none."""
+    PLE table that Strata keeps under the Q4_K_XL name; the picture reader may be mmproj-F16.gguf or mmproj-F32.gguf.  The build's own name wins, then another quant's.  None when there is none.
+    An uncensored build's own shard 2 is its Q4_1 table (...-Uncensored-AD-IQ4_XS-00002-of-00002.gguf) - it is not Unsloth's IQ4_NL table, so it is accepted only for that build, before any UD shard 2."""
     try:
         if role == "shard2":
+            if build in qwen4_family.UNCENSORED_BUILDS:       # AtomicChat's table is Q4_1, a different table: only the uncensored shard 2 of this build (its pinned name in the person's folder) counts, never a UD shard 2
+                pinned = qwen4_family.gguf_files(build)["shard2"][0]
+                p = Path(folder) / pinned
+                return p if p.is_file() else None
             found = sorted(p for p in Path(folder).glob("Qwen4-35B-A3B-UD-*-00002-of-00002.gguf") if p.is_file())
             own_first = [p for p in found if f"-{build}-" in p.name]
             if not own_first and build in qwen4_family.GSQ_BUILDS:       # ISTA-DASLab's files: the table is linked beside the model as ...-GSQ-RCO-<ID>-00002-of-00002.gguf (its model card), or sits in ngram/ as it is in the repo

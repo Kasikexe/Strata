@@ -245,6 +245,8 @@ const PleFormatInfo kPleFormats[] = {
     // NVFP4 x16 (NVIDIA's Qwen3.8-Flash-Next-FP4-Local, tools/nvfp4_local_pack.py ple): 90-byte rows, I8 bytes marked
     // strata.ple.format = nvfp4x16 with strata.ple.scale. The tensor is [90, rows]: ne0 is the row's byte count.
     {PleFormat::NVFP4, "NVFP4", "I8", PLE_ROW_BYTES_NVFP4, true, dequant_nvfp4},
+    // Q4_1 (AtomicChat's AD uncensored GGUFs: the table shard is Q4_1): d, m, qs[16] per 32 values
+    {PleFormat::Q4_1, "Q4_1", "Q4_1", PLE_ROW_BYTES_Q4_1, false, dequant_blocks<strata::dequantize_q4_1, 20>},
 };
 constexpr int kPleFormatCount = (int) (sizeof kPleFormats / sizeof kPleFormats[0]);
 }  // namespace

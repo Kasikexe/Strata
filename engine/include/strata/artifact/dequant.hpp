@@ -117,6 +117,19 @@ inline void dequantize_q5_0(const uint8_t* b, float* out) {
     }
 }
 
+// Q4_1: 32 elements, 20 bytes: d, m (halves), qs[16]; low nibble of qs[j] is element j, high nibble
+// element j + 16.  y = q4 * d + m (product first, then the sum: the two roundings stay separate).
+inline void dequantize_q4_1(const uint8_t* b, float* out) {
+    const float d = fp16_to_fp32(read_u16(b));
+    const float m = fp16_to_fp32(read_u16(b + 2));
+    for (int j = 0; j < 16; ++j) {
+        const float pl = (float)(b[4 + j] & 15) * d;
+        const float ph = (float)(b[4 + j] >> 4) * d;
+        out[j] = pl + m;
+        out[j + 16] = ph + m;
+    }
+}
+
 // Q5_1: 32 elements, 24 bytes: d, m (halves), qh[4], qs[16].  y = q5 * d + m (product first, then the sum:
 // the two roundings must stay separate).
 inline void dequantize_q5_1(const uint8_t* b, float* out) {

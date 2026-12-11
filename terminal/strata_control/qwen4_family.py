@@ -159,9 +159,27 @@ def gsq_hidden(build, backend=None, components=None) -> str | None:
     return None
 
 
+def uncensored_hidden(build, backend=None, components=None) -> str | None:
+    """Why an AtomicChat uncensored build (UNCENSORED_BUILDS) is not offered here, one plain sentence, or None when it is (and for every other build: never hidden by this).  Their PLE table
+    is Q4_1: an engine older than ENGINE_FEATURE_MIN["ple_q4_1"] refuses it at start, so the build waits for the 0.1.79 engine; no engine installed is not judged (the install fetches the
+    current one).  The app hides them too until APP_FEATURE_MIN["uncensored"] (the older app's tables do not name them)."""
+    if build not in UNCENSORED_BUILDS:
+        return None
+    if app_too_old("uncensored"):
+        return f"Uncensored builds need Strata app {APP_FEATURE_MIN['uncensored']} or newer"
+    try:
+        version = installed_engine_version(components)
+        from strata_control import engine_component as ec
+        if version and ec._version_key(version) < ec._version_key(ENGINE_FEATURE_MIN["ple_q4_1"]):
+            return f"{GGUF_QUANTS[build]['title']} needs engine {ENGINE_FEATURE_MIN['ple_q4_1']} or newer (this PC has {version}); update the engine to use it"
+    except Exception:                                        # noqa: BLE001 - not judged: offered
+        pass
+    return None
+
+
 def offered_builds(backend=None, components=None, ram_gb=None, *, env: dict | None = None) -> tuple:
     """The builds this backend's engine can run, in the order the lists show them: the .strata tiers whose program the package holds, then the UD GGUF builds (their program, `strata`, is in every package)."""
-    ggufs = tuple(g for g in GGUF_BUILDS if not gsq_hidden(g, backend, components))          # the GSQ-RCO builds: only where the engine's kernels take their types
+    ggufs = tuple(g for g in GGUF_BUILDS if not gsq_hidden(g, backend, components) and not uncensored_hidden(g, backend, components))          # the GSQ-RCO builds: only where the engine's kernels take their types; the uncensored builds: only with an engine that reads their Q4_1 table
     if str(backend or "").lower() == "metal" and not engine_has("metal_q5_q8", components):
         ggufs = tuple(g for g in ggufs if g not in METAL_NEW_ENGINE_QUANTS and not metal_ud_hidden(g, backend, ram_gb, components))          # the released Metal engine: Q8_K_XL gives NaN, Q5 / Q6 and a quant that streams stop (0.1.74.1 fixes both)
     tiers = tuple(b for b in BUILDS if package_has_program(program_for(b, backend, env=env, components=components), backend, components))
@@ -331,7 +349,7 @@ PARALLEL_FLAGS = ("--parallel", "--batch", "--slots")      # the engine's spelli
 #: ENGINE FEATURES BY INSTALLED VERSION (0.2.28 ships with the released engines; the flags below are new in the engine head and the released strata-q4-lite "rejects any flag it does not know with exit 2").
 #: A feature is on when the table above says so (a development engine) OR the newest installed q4_lite component is this version or newer; an engine that cannot be read counts as the released one.
 #: When the feed delivers 0.1.75 engines the features switch on by themselves, with no Control update.
-ENGINE_FEATURE_MIN = {"parallel": "0.1.75", "ram_reserve": "0.1.75", "context_1m": "0.1.75", "vision": "0.1.75", "metal_q5_q8": "0.1.74.1", "gsq_rco": "0.1.76", "exact_defaults": "0.1.76"}
+ENGINE_FEATURE_MIN = {"parallel": "0.1.75", "ram_reserve": "0.1.75", "context_1m": "0.1.75", "vision": "0.1.75", "metal_q5_q8": "0.1.74.1", "gsq_rco": "0.1.76", "exact_defaults": "0.1.76", "ple_q4_1": "0.1.79"}
 #: parallel / ram_reserve / context_1m / vision are the CUDA and HIP engines' (strata-q4-lite, 0.1.75 and newer; a 0.1.74.1 HIP engine is the released engine plus one fix and has none of them; `vision` = the
 #: picture reader of a .strata tier, `--vision Vision.strata`: the released engines exit 2 on it).  metal_q5_q8 is the Mac
 #: package's: 0.1.74.1 = the released 0.1.74 Metal engine + the hyper-connection kernel fix (UD-Q8_K_XL is NaN without it) + the 40-block streaming / arena plan fix (a UD quant that streams on a Mac stops
@@ -364,7 +382,7 @@ def engine_declares(flag: str, components=None) -> bool:
 #: APP FEATURES BY APP VERSION: the Strata app (STRATA_APP_VERSION, which the desktop shell passes to the host and through it to Control) that shows a feature right.  0.1.76 ships
 #: to the 0.2.28 app without an app update (owner 12-07: "GSQ-RCO via the Terminal now, in the app with the next app release"): that app lists GSQ-RCO under its raw name, shows
 #: Drafting "Off" while the draft layer runs and offers no Loop for it.  The next app shows them with no Control change.
-APP_FEATURE_MIN = {"gsq_rco": "0.2.29", "gsq_rco_q2kxl": "0.2.30"}          # gsq_rco_q2kxl: GSQ-RCO-Q2_K_XL (Intel Arc, Control 0.1.78) is in the app tables from 0.2.30; the 0.2.29 app never lists it, the Terminal does
+APP_FEATURE_MIN = {"gsq_rco": "0.2.29", "gsq_rco_q2kxl": "0.2.30", "uncensored": "0.2.30"}          # gsq_rco_q2kxl: GSQ-RCO-Q2_K_XL (Intel Arc, Control 0.1.78) is in the app tables from 0.2.30; the 0.2.29 app never lists it, the Terminal does; uncensored: AtomicChat's AD builds (Control 0.1.79 / app 0.2.30)
 
 
 def app_too_old(feature: str, environ=None) -> str | None:
@@ -949,7 +967,8 @@ BUILD_ABOUT = {
     "GSQ-RCO-IQ2_S": "ISTA-DASLab's GSQ-RCO IQ2_S GGUF of the model, 2.75 bits per weight (community-supported): the smallest, for 16 GB cards; has its own draft layer; prepared for the engine at install",
     "GSQ-RCO-Q2_K_XL": "ISTA-DASLab's GSQ-RCO Q2_K_XL GGUF of the model, 3.00 bits per weight (community-supported): compact K-quant mix for 12 to 16 GB cards; has its own Dec-7 draft layer; prepared for the engine at install",
     "GSQ-RCO-IQ3_XXS": "ISTA-DASLab's GSQ-RCO IQ3_XXS GGUF of the model, 3.25 bits per weight (community-supported): the best quality of ISTA's small builds; has its own draft layer; prepared for the engine at install",
-    "GSQ-RCO-IQ3_S": "ISTA-DASLab's GSQ-RCO IQ3_S GGUF of the model, 3.50 bits per weight (community-supported): the largest of ISTA's builds, for 24 GB cards or more; has its own draft layer; prepared for the engine at install",
+        "GSQ-RCO-IQ3_S": "ISTA-DASLab's GSQ-RCO IQ3_S GGUF of the model, 3.50 bits per weight (community-supported): the largest of ISTA's builds, for 24 GB cards or more; has its own draft layer; prepared for the engine at install",
+    "UNCENSORED-AD-IQ4_XS": "AtomicChat's uncensored AD-IQ4_XS GGUF of the model (community-supported): the unrestricted finetune; has its own draft layer and its own Q4_1 PLE table; prepared for the engine at install",
     "Compact": "the smallest build: for a 12 to 16 GB graphics card, or a Mac or PC with limited memory",
     "Balanced": "the middle build: for a 24 GB graphics card",
     "Ultra": "the best quality: for a card of 32 GB or more",
@@ -960,10 +979,11 @@ BUILD_ABOUT = {
 #: ONE table.  The files: the model in two shards (shard 2 holds the PLE table, per_layer_token_embd 11.5 GB IQ4_NL, which the engine reads with --ple-gguf), the MTP sidecar
 #: MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (setup builds the engine's rt file from it with tools/mtp_qwen4_rt.py) and mmproj-BF16.gguf for pictures.  Install runs tools/qwen4_split_gguf.py (it writes a
 #: 40-block trunk view, trunk40.gguf) and then iq_pack.  Engine argv: --native trunk40.gguf --native-dense-gguf trunk40.gguf --ple-gguf <shard 2>, plus --mtp <rt> --spec 4.
-GGUF_BUILDS = ("UD-Q4_K_XL", "UD-IQ4_XS", "UD-IQ3_XXS", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL", "GSQ-RCO-IQ2_S", "GSQ-RCO-Q2_K_XL", "GSQ-RCO-IQ3_XXS", "GSQ-RCO-IQ3_S")      # Unsloth's six quants, then ISTA-DASLab's four Dec-7 GSQ-RCO GGUFs: GSQ_BUILDS; the first is the default pick
+GGUF_BUILDS = ("UD-Q4_K_XL", "UD-IQ4_XS", "UD-IQ3_XXS", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL", "GSQ-RCO-IQ2_S", "GSQ-RCO-Q2_K_XL", "GSQ-RCO-IQ3_XXS", "GSQ-RCO-IQ3_S", "UNCENSORED-AD-IQ4_XS")      # Unsloth's six quants, then ISTA-DASLab's four Dec-7 GSQ-RCO GGUFs: GSQ_BUILDS; the first is the default pick
 #: 0.1.76 (lane ISTA + Intel SYCL): ISTA-DASLab's Dec-7 GSQ-RCO GGUFs, appended after the six: their own repo (revision 57c1c9fe6aeb68330d48cbe970f17e514896ba88, the files with Qwen's new draft layer), the PLE table of Unsloth's Q8_0 shard (same bytes as ISTA's
 #: ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf), the updated Dec-7 MTP draft layer is block blk.40 inside the file.  Offered on NVIDIA, AMD and Intel Arc (SYCL) with an engine >= ENGINE_FEATURE_MIN["gsq_rco"].
-GSQ_BUILDS = GGUF_BUILDS[6:]                                  # the four GSQ-RCO builds, appended after the six
+GSQ_BUILDS = GGUF_BUILDS[6:10]                                  # the four GSQ-RCO builds, appended after the six
+UNCENSORED_BUILDS = GGUF_BUILDS[10:]                            # AtomicChat's uncensored AD builds (the last entry today: AD-IQ4_XS); opt-in, never the default pick
 GGUF_BUILD = "UD-Q4_K_XL"                                     # the default GGUF build (the old single name: every caller that names no quant means this one)
 GGUF_TITLE = "UD-Q4_K_XL (Unsloth GGUF)"
 ALL_BUILDS = BUILDS + GGUF_BUILDS
@@ -1029,6 +1049,20 @@ GGUF_QUANTS = {
                       "shard1": ("Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf", 16_613_949_728, "4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6"),
                       "remote": "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf",
                       "mtp_patch": {"offset": 16_127_157_536, "old_sha256": "8f6eca998b30c253110c9916abcdc6d3ce659e771036feed1d918c92e92beb6e"}},
+    # AtomicChat's uncensored AD-IQ4_XS (2026-12-11): the unrestricted finetune of the same 35B-A3B base, in AtomicChat's own
+    # repo (revision f1b1e029; the intake, tools/qwen4_intake.py, says case B, shape q4_lite, no blockers: blk.40, the draft
+    # layer, is inside shard 1 with Q8_0 experts, and shard 2's PLE table is Q4_1 - the engine reads it since 0.1.79:
+    # ENGINE_FEATURE_MIN["ple_q4_1"], hidden by `uncensored_hidden` on an older engine).  The own PLE table and shard 1
+    # come from AtomicChat (`gguf_source` honours a row's own repo for both roles of the uncensored rows); the picture
+    # reader stays Unsloth's mmproj-BF16 (same projector bytes).  trunk_view MEASURED 2026-12-11 (the RX 7800 XT box:
+    # qwen4_split_gguf on shard 1 wrote 21,714,771,264 B; shard 1 is 22,629,933,344 B, so blk.40 + the PLE header
+    # stretch is only about 0.92 GB here, not 5.5 GB - the AtomicChat shard-1 MTP block is small).
+    "UNCENSORED-AD-IQ4_XS": {"title": "UNCENSORED-AD-IQ4_XS (AtomicChat GGUF)", "hint": "AtomicChat's uncensored finetune, with its own draft layer and Q4_1 table; fits fully on a 24 GB card", "top1": None, "kl": None, "vram_min_gib": 20.0, "extra_gb": 25.0,
+                        "trunk_view": 21_714_771_264, "pack": 800_000_000, "ple": "Q4_1", "bpw": 4.5,
+                        "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF", "revision": "f1b1e0298dcd581a42a7c82878a447ac0750cea4", "mtp_in_file": True, "mtp_bytes": 576 * 2 ** 20,
+                        "split_args": [], "backends": ("cuda", "hip", "sycl", "metal"), "credit": "AtomicChat's uncensored finetune",
+                        "shard1": ("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf", 22_629_933_344, "75b95aff33b71cbe5d90eb971aa3e98864f77eb46bb27321ff096f10f5f51135"),
+                        "remote": "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf"},
 }
 #: the PLE tables an ISTA build also reads (row key "ple_extra"): name -> (bytes, sha256, the path in ISTA's repo).  The engine takes BF16 (engine/src/kernels/ngram.cpp kPleFormats); Strata never downloads it.
 GGUF_PLE_EXTRA = {"BF16": ("Qwen4-35B-A3B-ngram-BF16.gguf", 40_960_917_696, "7acac59cc1bc60d702b85cb99bee81f9912a011b91e6051f836af5d45f70ad49", "ngram/Qwen4-35B-A3B-ngram-BF16.gguf")}
@@ -1041,6 +1075,7 @@ GGUF_PLE_SHARDS = {
     "IQ4_NL": ("Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf", 11_520_258_240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4", "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"),
     "Q5_1": ("Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf", 15_360_344_256, "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e", "UD-Q5_K_XL/Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf"),
     "Q8_0": ("Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf", 21_760_487_616, "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e", "UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf"),
+    "Q4_1": ("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf", 12_800_286_912, "e9fc67c0527a3c4f3e38f58da39378a276bd32f9b4583968964c75e45ac0b1f4", "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf"),   # AtomicChat's table shard, in its repo root (the uncensored row's own repo; gguf_source)
 }
 GGUF_DEFAULT_PLE = "IQ4_NL"
 
@@ -1556,9 +1591,10 @@ def gguf_remote(build=None) -> dict:
 
 def gguf_source(build=None, role="shard1") -> tuple[str, str]:
     """(repo, revision) a file of a GGUF build is fetched from: a row's own for its shard 1 (the GSQ-RCO builds: ISTA-DASLab's repo), Unsloth's GGUF_REPO / GGUF_REVISION for everything else (the PLE table and the
-    picture reader are Unsloth's files for every build)."""
+    picture reader are Unsloth's files for every build).  The uncensored rows are the exception: their own PLE table (shard 2) is AtomicChat's too, so both shards come from the row's repo and the picture
+    reader stays Unsloth's (same projector bytes)."""
     row = GGUF_QUANTS[_quant(build)]
-    if role == "shard1" and row.get("repo"):
+    if row.get("repo") and (role == "shard1" or _quant(build) in UNCENSORED_BUILDS and role == "shard2"):
         return row["repo"], row.get("revision") or "main"
     return GGUF_REPO, GGUF_REVISION
 
@@ -1614,6 +1650,8 @@ def gguf_about(build=None) -> str:
     q = _quant(build)
     if q in GSQ_BUILDS:
         return f"ISTA-DASLab's {q.replace('GSQ-RCO-', 'GSQ-RCO ')} GGUF of the model, {GGUF_QUANTS[q]['credit']}, community-supported (the same engine reads it, with the draft layer that is in the file); setup prepares it for the engine, which takes a few minutes"
+    if q in UNCENSORED_BUILDS:
+        return f"AtomicChat's uncensored {q.replace('UNCENSORED-', '')} GGUF of the model, community-supported (the unrestricted finetune; the same engine reads it, with the draft layer that is in the file and its own Q4_1 PLE table); setup prepares it for the engine, which takes a few minutes"
     return f"Unsloth's {q} GGUF of the model, community-supported (the same engine reads it); setup prepares it for the engine, which takes a few minutes"
 
 

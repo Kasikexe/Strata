@@ -22,6 +22,7 @@ from strata_control import model_scan, prepared_files, qwen4_family as F, qwen4_
 UD = ("UD-Q4_K_XL", "UD-IQ4_XS", "UD-IQ3_XXS", "UD-Q5_K_XL", "UD-Q6_K_XL", "UD-Q8_K_XL")
 GSQ = ("GSQ-RCO-IQ2_S", "GSQ-RCO-Q2_K_XL", "GSQ-RCO-IQ3_XXS", "GSQ-RCO-IQ3_S")
 GSQ_OLD = tuple(b for b in GSQ if b != "GSQ-RCO-Q2_K_XL")          # the three GSQ builds NVIDIA and AMD are offered (GSQ-RCO-Q2_K_XL is Intel Arc only in Control 0.1.78)
+UNC = ("UNCENSORED-AD-IQ4_XS",)                              # AtomicChat's uncensored builds (the last entry of GGUF_BUILDS; hidden until engine 0.1.79 reads its Q4_1 PLE table)
 HEX64, HEX40 = re.compile(r"^[0-9a-f]{64}$"), re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -32,10 +33,10 @@ def engine(version):
 
 class Rows(unittest.TestCase):
     def test_the_builds_are_appended_after_the_six_and_nothing_before_them_moved(self):
-        self.assertEqual(F.GGUF_BUILDS, UD + GSQ)
+        self.assertEqual(F.GGUF_BUILDS, UD + GSQ + UNC)
         self.assertEqual(F.GSQ_BUILDS, GSQ)
         self.assertEqual((F.GGUF_BUILD, F.DEFAULT_BUILD), ("UD-Q4_K_XL", "Compact"))
-        self.assertEqual(F.ALL_BUILDS, F.BUILDS + UD + GSQ)
+        self.assertEqual(F.ALL_BUILDS, F.BUILDS + UD + GSQ + UNC)
         self.assertEqual(qwen4_fit.GGUF_QUANT_NAMES, F.GGUF_BUILDS)
 
     def test_every_row_is_pinned(self):
@@ -113,7 +114,8 @@ class Offering(unittest.TestCase):
         for version in (None, "0.1.76", "0.1.76.1", "0.2.0"):
             with engine(version):
                 for be in ("cuda", "hip", None):
-                    self.assertEqual(F.offered_builds(be), F.BUILDS + UD + GSQ_OLD, (version, be))
+                    want = F.BUILDS + UD + GSQ_OLD + (UNC if version in (None, "0.2.0") else ())   # the uncensored build waits for engine 0.1.79 (ple_q4_1): pinned by the Uncensored class below
+                    self.assertEqual(F.offered_builds(be), want, (version, be))
                     self.assertIsNone(F.gsq_hidden("GSQ-RCO-IQ2_S", be))
 
     def test_the_released_engines_do_not_have_the_kernels_so_the_builds_are_hidden_and_the_rest_is_what_it_was(self):
@@ -132,7 +134,7 @@ class Offering(unittest.TestCase):
         with engine("0.1.74.1"):
             self.assertEqual(F.offered_builds("metal"), F.BUILDS + UD)
         with engine(None):
-            self.assertEqual(F.offered_builds("sycl"), UD + GSQ)
+            self.assertEqual(F.offered_builds("sycl"), UD + GSQ + UNC)   # no engine installed: the install brings the current one, which reads the Q4_1 table
             self.assertIn("not offered on a Mac", F.gsq_hidden("GSQ-RCO-IQ2_S", "metal"))
             self.assertIsNone(F.gsq_hidden("GSQ-RCO-IQ3_XXS", "sycl"))
 
@@ -149,7 +151,7 @@ class Offering(unittest.TestCase):
             for app in ("0.2.29", "0.2.29.1", "0.3.0", " 0.2.30 ", ""):
                 with mock.patch.dict("os.environ", {"STRATA_APP_VERSION": app}):
                     self.assertIsNone(F.gsq_hidden("GSQ-RCO-IQ3_S", "cuda"), app)
-                    self.assertEqual(F.offered_builds("hip"), F.BUILDS + UD + GSQ_OLD, app)
+                    self.assertEqual(F.offered_builds("hip"), F.BUILDS + UD + GSQ_OLD + (UNC if app in (" 0.2.30 ", "0.3.0", "") else ()), app)   # UNC is in the app from 0.2.30 (APP_FEATURE_MIN["uncensored"]); 0.2.29 hides it
             with mock.patch.dict("os.environ", {}):
                 os.environ.pop("STRATA_APP_VERSION", None)
                 self.assertIsNone(F.app_too_old("gsq_rco"))
@@ -361,7 +363,7 @@ class OwnFiles(unittest.TestCase):
         # an Unsloth build takes its own table first, then the other two Unsloth publishes (IQ4_NL, Q5_1, Q8_0 go with any quant: qwen4_family.GGUF_PLE_SHARDS, same
         # names, sizes and hashes as the pins the install checks); a GSQ-RCO build keeps only its own and the BF16 one (above)
         published = [("Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf", 11_520_258_240), ("Qwen4-35B-A3B-UD-Q5_K_XL-00002-of-00002.gguf", 15_360_344_256),
-                     ("Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf", 21_760_487_616)]
+                     ("Qwen4-35B-A3B-UD-Q6_K_XL-00002-of-00002.gguf", 21_760_487_616), ("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf", 12_800_286_912)]   # every published PLE shard (GGUF_PLE_SHARDS), AtomicChat's Q4_1 included
         pins = ud["shard2"]["pins"]
         self.assertEqual(pins[0]["name"], F.gguf_files("UD-IQ4_XS")["shard2"][0], "its own table first: it is what a missing table is downloaded as")
         self.assertEqual(sorted((p["name"], p["size"]) for p in pins), sorted(published))
@@ -532,3 +534,57 @@ class RunEnv(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Uncensored(unittest.TestCase):
+    """AtomicChat's uncensored AD-IQ4_XS (2026-12-11): its own repo for both shards (the Q4_1 PLE table is
+    AtomicChat's), its draft layer inside shard 1 (no fetch), Unsloth's picture reader, and the engine gate:
+    an engine older than 0.1.79 cannot read a Q4_1 table, so the build is hidden there."""
+
+    def setUp(self):
+        p = mock.patch.object(F, "engine_has_program", return_value=None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_row_is_pinned_and_both_shards_come_from_atomicchat(self):
+        b = "UNCENSORED-AD-IQ4_XS"
+        row = F.GGUF_QUANTS[b]
+        name, size, sha = row["shard1"]
+        self.assertEqual((size, sha), (22_629_933_344, "75b95aff33b71cbe5d90eb971aa3e98864f77eb46bb27321ff096f10f5f51135"))
+        self.assertRegex(row["revision"], HEX40)
+        self.assertEqual(row["repo"], "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF")
+        self.assertTrue(row["mtp_in_file"])                       # blk.40 of shard 1, packed as it is: no drafter fetch
+        self.assertEqual(row["ple"], "Q4_1")
+        self.assertEqual(F.gguf_files(b)["shard2"], ("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf", 12_800_286_912, "e9fc67c0527a3c4f3e38f58da39378a276bd32f9b4583968964c75e45ac0b1f4"))
+        self.assertEqual(F.gguf_source(b, "shard1"), (row["repo"], row["revision"]))
+        self.assertEqual(F.gguf_source(b, "shard2"), (row["repo"], row["revision"]))       # its own table, not Unsloth's
+        self.assertEqual(F.gguf_source(b, "mmproj"), (F.GGUF_REPO, F.GGUF_REVISION))        # the picture reader stays Unsloth's
+        self.assertEqual(F.gguf_remote(b)["shard1"], name)
+        self.assertEqual(F.gguf_remote(b)["shard2"], "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf")
+        self.assertEqual(F.gguf_mtp_rt_name(b), F.GGUF_MTP_RT_FILE)
+        self.assertFalse(setup.qwen4_gguf_on_modelscope(b, "shard1"))                      # AtomicChat is Hugging Face only
+        self.assertEqual(qwen4_fit.gguf_ple_bytes(b), 12_800_286_912)
+        self.assertIsNone(row["top1"])                          # not measured: never invented
+
+    def test_an_engine_without_the_q4_1_table_hides_it_the_terminal_and_a_new_engine_get_it(self):
+        b = "UNCENSORED-AD-IQ4_XS"
+        for version in ("0.1.74", "0.1.76", "0.1.78"):
+            with engine(version):
+                self.assertIn("needs engine 0.1.79", F.uncensored_hidden(b, "cuda"))
+                self.assertNotIn(b, F.offered_builds("cuda"))
+        for version in (None, "0.1.79", "0.2.0"):
+            with engine(version):
+                self.assertIsNone(F.uncensored_hidden(b, "cuda"))
+                self.assertIn(b, F.offered_builds("cuda"))
+        self.assertIsNone(F.uncensored_hidden("UD-Q4_K_XL", "cuda"))     # never hides another build
+
+    def test_the_own_shard_2_is_the_q4_1_table_and_never_a_ud_table(self):
+        b = "UNCENSORED-AD-IQ4_XS"
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            (folder / "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf").write_bytes(b"x")     # Unsloth's IQ4_NL table: the wrong bytes here
+            self.assertIsNone(setup.qwen4_gguf_own_file("shard2", folder, b))
+            pinned = folder / "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf"
+            pinned.write_bytes(b"x")
+            self.assertEqual(setup.qwen4_gguf_own_file("shard2", folder, b), pinned)
+            self.assertEqual(setup.qwen4_gguf_own_file("shard2", folder, "UD-IQ4_XS"), folder / "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf")
